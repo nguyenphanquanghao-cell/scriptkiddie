@@ -1,24 +1,32 @@
-local a=getgenv()
-local function P(b,c)return b=="Purchase"and type(c)=="table"and c.Category=="HiveSlot"and c.Type~="Hive Slot"end
-local function C(b)local c={}for d,e in pairs(b)do c[d]=e end;c.Type="Hive Slot"return c end
-local b=false
-if not a.__hiveSlotFixV2Namecall then
-a.__hiveSlotFixV2Namecall,a.__hiveSlotFixV2NamecallCount,b=true,0,true
-local c
-c=hookmetamethod(game,"__namecall",newcclosure(function(d,...)
-if getnamecallmethod()=="InvokeServer"and typeof(d)=="Instance"and d.Name=="ItemPackageEvent"then
-local e=table.pack(...)
-if e.n>=2 and P(e[1],e[2])then a.__hiveSlotFixV2NamecallCount+=1;e[2]=C(e[2]);return c(d,table.unpack(e,1,e.n))end
+local g=getgenv()
+local function P(a,b)return a=="Purchase"and type(b)=="table"and b.Category=="HiveSlot"and b.Type~="Hive Slot"end
+local function C(t)local c={}for k,v in pairs(t)do c[k]=v end;c.Type="Hive Slot";c.Amount=c.Amount or 1;return c end
+local done=false
+if not g.__hiveSlotFixV2Namecall then
+g.__hiveSlotFixV2Namecall,g.__hiveSlotFixV2NamecallCount,done=true,0,true
+local old
+old=hookmetamethod(game,"__namecall",newcclosure(function(s,...)
+if getnamecallmethod()=="InvokeServer"and typeof(s)=="Instance"and s.Name=="ItemPackageEvent"then
+local a=table.pack(...)
+if a.n>=2 and P(a[1],a[2])then g.__hiveSlotFixV2NamecallCount+=1;a[2]=C(a[2]);return old(s,table.unpack(a,1,a.n))end
 end
-return c(d,...)
+return old(s,...)
 end))
 end
-if not a.__hiveSlotFixV2Proto and not a.__hiveSlotTypeShim2 then
-a.__hiveSlotFixV2Proto,a.__hiveSlotFixV2ProtoCount,b=true,0,true
-local c
-c=hookfunction(Instance.new"RemoteFunction".InvokeServer,newcclosure(function(d,e,f,...)
-if typeof(d)=="Instance"and d.Name=="ItemPackageEvent"and P(e,f)then a.__hiveSlotFixV2ProtoCount+=1;f=C(f)end
-return c(d,e,f,...)
+if not g.__hiveSlotFixV2Proto then
+g.__hiveSlotFixV2Proto,g.__hiveSlotFixV2ProtoCount,done=true,0,true
+local h
+h=hookfunction(Instance.new("RemoteFunction").InvokeServer,newcclosure(function(s,a,b,...)
+if typeof(s)=="Instance"and s.Name=="ItemPackageEvent"and P(a,b)then g.__hiveSlotFixV2ProtoCount+=1;b=C(b)end
+return h(s,a,b,...)
 end))
 end
-return b and"installed"or"already installed"
+if not g.__fcdShim then
+g.__fcdShim,g.__fcdShimCount,done=true,0,true
+local old
+old=hookfunction(fireclickdetector,newcclosure(function(cd,d,e,...)
+if type(e)~="string"then g.__fcdShimCount+=1;e="MouseClick"end
+return old(cd,d,e,...)
+end))
+end
+return done and "installed" or "already installed"
