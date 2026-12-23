@@ -6,7 +6,7 @@ local USERNAME = LocalPlayer.Name
 
 local DONE_DIR = "autobluehq"
 local TOKEN_KEY = "__autobluehq_token"
-local POLL_WAIT = 0.4
+local POLL_WAIT = 0.1
 
 local function getGlobalEnv()
 	if type(getgenv) == "function" then
@@ -64,6 +64,14 @@ end
 
 local SETTING_KEYS = { "RollToLegendary", "RollToMythic", "RollToMutation", "RollToGifted" }
 
+local lastPrintedStatus = nil
+local function status(text)
+	text = tostring(text)
+	if text == lastPrintedStatus then return end
+	lastPrintedStatus = text
+	print("[autobluehq] " .. text)
+end
+
 local function readStats()
 	if not Cache then return nil end
 	local ok, stats = pcall(function() return Cache:Get() end)
@@ -96,7 +104,8 @@ local function cellsFromCache(stats)
 					cells[#cells + 1] = {
 						x = x,
 						y = y,
-						bee = data.Type,
+						key = x .. "," .. y,
+						bee = string.gsub(data.Type, "Bee$", ""),
 						gifted = traitsGifted(data.Traits),
 						locked = data.Locked == true or data.Lock == true or data.IsLocked == true,
 					}
@@ -119,10 +128,11 @@ local function cellsFromUi()
 				local cellType = cell:FindFirstChild("CellType")
 				local bee = cellType and tostring(cellType.Value) or nil
 				if bee then bee = string.gsub(bee, "Bee$", "") end
-				local lockedInst = cell:FindFirstChild("CellLocked")
+				local lockedInst = cell:FindFirstChild("Locked")
 				out[#out + 1] = {
 					x = tonumber(sx),
 					y = tonumber(sy),
+					key = sx .. "," .. sy,
 					bee = bee,
 					gifted = cell:FindFirstChild("GiftedCell") ~= nil,
 					locked = lockedInst ~= nil and lockedInst.Value == true,
@@ -142,21 +152,17 @@ local function getCells(stats)
 end
 
 local function analyze(cells)
-	local typeCounts = {}
 	local blueTypes = {}
 	for _, cell in ipairs(cells) do
 		local bee = cell.bee
-		if bee and bee ~= "" then
-			typeCounts[bee] = (typeCounts[bee] or 0) + 1
-			if BLUE_BEES[bee] then blueTypes[bee] = true end
-		end
+		if bee and BLUE_BEES[bee] then blueTypes[bee] = true end
 	end
 	local blueCount = 0
 	for _ in pairs(blueTypes) do blueCount += 1 end
-	return typeCounts, blueCount
+	return blueCount
 end
 
-local function eligibleForBlueHq(cell, typeCounts)
+local function eligibleForBlueHq(cell)
 	if cell.locked then return false end
 	local bee = cell.bee
 	if not bee or bee == "" then return false end
@@ -164,22 +170,26 @@ local function eligibleForBlueHq(cell, typeCounts)
 	if BLUE_BEES[bee] then return false end
 	local rarity = rarityOf(bee)
 	if rarity == "Event" or rarity == "Mythic" or rarity == nil then return false end
-	if rarity == "Legendary" and (typeCounts[bee] or 0) <= 1 then return false end
+	-- Rare/Epic/Common go first; non-blue Legendaries are eligible fallback cells.
 	return true
 end
 
-local function pickCell(cells, typeCounts)
-	local legendaryDuplicate = nil
+local function pickCell(cells, slotCooldowns, now)
+	local legendaryFallback = nil
+	local anyOnCooldown = false
 	for _, cell in ipairs(cells) do
-		if eligibleForBlueHq(cell, typeCounts) then
-			if rarityOf(cell.bee) == "Legendary" then
-				legendaryDuplicate = legendaryDuplicate or cell
+		if eligibleForBlueHq(cell) then
+			local cooldownUntil = slotCooldowns[cell.key]
+			if cooldownUntil and now < cooldownUntil then
+				anyOnCooldown = true
+			elseif rarityOf(cell.bee) == "Legendary" then
+				legendaryFallback = legendaryFallback or cell
 			else
 				return cell
 			end
 		end
 	end
-	return legendaryDuplicate
+	return legendaryFallback, anyOnCooldown
 end
 
 local function blueGateOpen()
@@ -193,57 +203,7 @@ local function blueGateOpen()
 	return ok and open == true
 end
 
-local function getHivePos()
-	local ok, pos = pcall(function()
-		local spawnPos = LocalPlayer:FindFirstChild("SpawnPos")
-		local value = spawnPos and spawnPos.Value
-		local p = value
-		if typeof(p) == "CFrame" then
-			p = p.Position
-		elseif typeof(p) ~= "Vector3" then
-			local held = value and value.Position
-			p = typeof(held) == "Vector3" and held or nil
-		end
-		if p and p.Y > -1000 then return p end
-
-		local honeycomb = LocalPlayer:FindFirstChild("Honeycomb")
-		local hive = honeycomb and honeycomb.Value
-		local hiveSpawn = hive and hive:FindFirstChild("SpawnPos")
-		local hiveValue = hiveSpawn and hiveSpawn.Value
-		local hp = hiveValue
-		if typeof(hp) == "CFrame" then
-			hp = hp.Position
-		elseif typeof(hp) ~= "Vector3" then
-			local held = hiveValue and hiveValue.Position
-			hp = typeof(held) == "Vector3" and held or nil
-		end
-		if hp and hp.Y > -1000 then return hp end
-		return nil
-	end)
-	if ok and typeof(pos) == "Vector3" then return pos end
-	return nil
-end
-
-local function ensureNearHive()
-	local character = LocalPlayer.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	local hivePos = getHivePos()
-	if not root or not hivePos then return false end
-	local function distance()
-		local ok, d = pcall(function() return (root.Position - hivePos).Magnitude end)
-		return (ok and type(d) == "number") and d or math.huge
-	end
-	if distance() > 9 then
-		pcall(function()
-			root.CFrame = CFrame.new(hivePos + Vector3.new(0, 3, 0))
-			root.AssemblyLinearVelocity = Vector3.zero
-		end)
-		task.wait(0.35)
-	end
-	return distance() <= 12
-end
-
-local lastSettingsAttempt = 0
+local SettingsAlign = { startedAt = 0, lastSentAt = 0, gaveUp = false, RETRY_INTERVAL = 2, MAX_WAIT = 5 }
 
 local function allJellyFiltersOff(settings)
 	if type(settings) ~= "table" then return false end
@@ -253,17 +213,34 @@ local function allJellyFiltersOff(settings)
 	return true
 end
 
+local function resetSettingsAlign()
+	SettingsAlign.startedAt = 0
+	SettingsAlign.lastSentAt = 0
+	SettingsAlign.gaveUp = false
+end
+
 local function ensureJellyFiltersOff(stats)
 	local settings = stats and stats.Settings
-	if type(settings) ~= "table" then return false end
-	if allJellyFiltersOff(settings) then return true end
+	if type(settings) == "table" and allJellyFiltersOff(settings) then
+		resetSettingsAlign()
+		return true
+	end
 
 	local now = os.clock()
-	if now - lastSettingsAttempt < 1.0 then return false end
-	lastSettingsAttempt = now
+	if SettingsAlign.startedAt == 0 then SettingsAlign.startedAt = now end
+	if now - SettingsAlign.startedAt > SettingsAlign.MAX_WAIT then
+		SettingsAlign.gaveUp = true
+	end
+	-- Match loisehub: after MAX_WAIT without cache confirmation, proceed anyway
+	-- instead of blocking the whole script forever on stale settings.
+	if SettingsAlign.gaveUp then return true end
+	if SettingsAlign.lastSentAt > 0 and (now - SettingsAlign.lastSentAt) < SettingsAlign.RETRY_INTERVAL then
+		return false
+	end
+	SettingsAlign.lastSentAt = now
 
 	for _, key in ipairs(SETTING_KEYS) do
-		if settings[key] == true then
+		if type(settings) ~= "table" or settings[key] == true then
 			pcall(function()
 				Events.ClientCall("PlayerSettingsEvent", key, false)
 			end)
@@ -279,28 +256,38 @@ local function ensureJellyFiltersOff(stats)
 		local latest = readStats()
 		refreshed = latest and latest.Settings
 	end
-	return allJellyFiltersOff(refreshed)
+	if allJellyFiltersOff(refreshed) then
+		resetSettingsAlign()
+		status("auto-jelly filters are off")
+		return true
+	end
+	return false
 end
 
-local function rollCell(cell)
-	local ok, amountLeft, success, newHoneycomb, discoveredBees, eggUses = pcall(function()
+-- Same call/cache pattern as loisehub's placeJelly. No proximity check or teleport.
+local function placeJelly(cell)
+	if not Events then return false, "Events module missing", false end
+	local pcall_ok, amountLeft, success, newHoneycomb, discoveredBees, eggUses = pcall(function()
 		return Events.ClientCall("ConstructHiveCellFromEgg", cell.x, cell.y, "RoyalJelly", 1, false)
 	end)
-	if not ok or not success then return false end
-	pcall(function()
-		if type(amountLeft) == "number" then Cache:Set({ "Eggs", "RoyalJelly" }, amountLeft) end
-		if newHoneycomb then Cache:Set("Honeycomb", newHoneycomb) end
+	if not pcall_ok then return false, "remote error: " .. tostring(amountLeft), false end
+	if not success then return false, "remote rejected (success=" .. tostring(success) .. ")", false end
+
+	local dataComplete = true
+	local cacheOk = pcall(function()
+		if type(amountLeft) == "number" then Cache:Set({ "Eggs", "RoyalJelly" }, amountLeft) else dataComplete = false end
+		if newHoneycomb then Cache:Set("Honeycomb", newHoneycomb) else dataComplete = false end
 		if discoveredBees then Cache:Set("DiscoveredBees", discoveredBees) end
 		if eggUses then Cache:Set({ "Totals", "EggUses" }, eggUses) end
 	end)
-	return true
+	if not cacheOk then dataComplete = false end
+	return true, "RoyalJelly", dataComplete
 end
 
 local function hasRoyalJelly(stats)
 	local amount = stats and stats.Eggs and tonumber(stats.Eggs.RoyalJelly)
 	return amount ~= nil and amount > 0
 end
-
 
 local function ensureDoneDir()
 	if type(isfolder) == "function" then
@@ -339,77 +326,186 @@ local function writeDoneFile(username)
 	ensureDoneDir()
 	local ok = pcall(writefile, DONE_DIR .. "/" .. username .. ".txt", "done")
 	if ok then return true end
+	-- Some executors expect backslash folder paths.
 	ok = pcall(writefile, DONE_DIR .. "\\" .. username .. ".txt", "done")
 	return ok
 end
 
-ensureDoneDir()
+local function cellBeeAt(stats, x, y)
+	local hive = stats and stats.Honeycomb
+	local column = hive and (hive["x" .. x] or hive[x])
+	local data = column and (column["y" .. y] or column[y])
+	if type(data) == "table" and type(data.Type) == "string" then
+		local bee = string.gsub(data.Type, "Bee$", "")
+		if traitsGifted(data.Traits) then bee ..= "[Gifted]" end
+		return bee
+	end
+	return "?"
+end
+
+local state = {
+	lastAttemptAt = 0,
+	lastConfirmedAt = 0,
+	lastFireAt = 0,
+	pendingSlot = nil,
+	pendingStartedAt = 0,
+	failStreak = 0,
+	pauseUntil = 0,
+	slotCooldowns = {},
+	SCAN_INTERVAL = 0.28,
+	PENDING_INITIAL_WAIT = 0.5,
+	PENDING_MAX_WAIT = 3.0,
+	FAIL_THRESHOLD = 3,
+	FAIL_PAUSE = 30,
+	SLOT_COOLDOWN = 60,
+}
 
 local lastRJRefresh = 0
 
-while true do
-	if env[TOKEN_KEY] ~= token then break end
-	if hasDoneFileFor(USERNAME) then break end
-
+local function tick()
+	if env[TOKEN_KEY] ~= token then return "stop" end
+	if hasDoneFileFor(USERNAME) then
+		print("[autobluehq] done file already exists for " .. USERNAME .. "; remove it to rerun")
+		return "stop"
+	end
 	if not Events or not Cache then
-		task.wait(1)
-		continue
+		status("Events or ClientStatCache module missing")
+		return
+	end
+
+	local now = os.clock()
+	if now < state.pauseUntil then
+		status(string.format("paused (%.0fs) after repeated failures", state.pauseUntil - now))
+		return
 	end
 
 	local stats = readStats()
 	if not stats then
-		task.wait(POLL_WAIT)
-		continue
+		status("waiting for ClientStatCache")
+		return
 	end
-
 	local cells = getCells(stats)
 	if not cells then
-		task.wait(POLL_WAIT)
-		continue
+		status("waiting for hive data")
+		return
 	end
 
-	local typeCounts, blueCount = analyze(cells)
-
+	local blueCount = analyze(cells)
 	if blueCount >= 4 or blueGateOpen() then
-		if writeDoneFile(USERNAME) or hasDoneFileFor(USERNAME) then
-			break
-		end
-		task.wait(1)
-		continue
+		local reason = blueGateOpen() and "Blue HQ gate is open" or (tostring(blueCount) .. "/4 distinct blue bee types")
+		status("done: " .. reason)
+		if writeDoneFile(USERNAME) or hasDoneFileFor(USERNAME) then return "stop" end
+		return
 	end
+
+	-- After a roll with incomplete return data, verify the cell actually changed.
+	if state.pendingSlot then
+		local elapsed = now - state.pendingStartedAt
+		if elapsed < state.PENDING_INITIAL_WAIT then
+			status("verifying replacement")
+			return
+		end
+		local key = state.pendingSlot.x .. "," .. state.pendingSlot.y
+		local newBee = cellBeeAt(stats, state.pendingSlot.x, state.pendingSlot.y)
+		local changed = newBee ~= "?" and newBee ~= state.pendingSlot.bee
+		if changed then
+			state.failStreak = 0
+			state.pendingSlot = nil
+			state.lastConfirmedAt = now
+			status("replacement confirmed: " .. tostring(newBee))
+		elseif elapsed >= state.PENDING_MAX_WAIT then
+			state.failStreak += 1
+			state.slotCooldowns[key] = now + state.SLOT_COOLDOWN
+			state.pendingSlot = nil
+			if state.failStreak >= state.FAIL_THRESHOLD then
+				state.pauseUntil = now + state.FAIL_PAUSE
+				state.failStreak = 0
+				status("paused: no hive change detected")
+			else
+				status("timeout; slot cooled down")
+			end
+		end
+		return
+	end
+
+	if now - state.lastAttemptAt < state.SCAN_INTERVAL then return end
+	state.lastAttemptAt = now
 
 	if not hasRoyalJelly(stats) then
-		local now = os.clock()
+		status("waiting for Royal Jelly")
 		if now - lastRJRefresh >= 5 then
 			lastRJRefresh = now
 			pcall(function() Cache:Update() end)
 		end
-		task.wait(1)
-		continue
-	end
-
-	local cell = pickCell(cells, typeCounts)
-	if not cell then
-		task.wait(1)
-		continue
-	end
-
-	if not ensureNearHive() then
-		task.wait(1)
-		continue
+		return
 	end
 
 	if not ensureJellyFiltersOff(stats) then
-		task.wait(0.4)
-		continue
+		status("aligning auto-jelly filters off")
+		return
 	end
 
-	local ok, rolled = pcall(rollCell, cell)
-	if ok and rolled then
-		task.wait(0.6)
-	else
-		task.wait(1)
+	local cell, anyOnCooldown = pickCell(cells, state.slotCooldowns, now)
+	if not cell then
+		if anyOnCooldown then
+			status("waiting: eligible slots on cooldown")
+		else
+			status("no eligible non-blue slots remain")
+		end
+		return
 	end
+
+	status(string.format("rolling (%d,%d) %s", cell.x, cell.y, cell.bee))
+	local ok, msg, dataComplete = placeJelly(cell)
+	state.lastFireAt = now
+	if not ok then
+		state.failStreak += 1
+		state.slotCooldowns[cell.key] = now + state.SLOT_COOLDOWN
+		status(string.format("roll failed at (%d,%d) %s: %s", cell.x, cell.y, cell.bee, tostring(msg)))
+		if state.failStreak >= state.FAIL_THRESHOLD then
+			state.pauseUntil = now + state.FAIL_PAUSE
+			state.failStreak = 0
+			status("paused 30s after repeated roll failures")
+		end
+		return
+	end
+
+	local afterStats = readStats() or stats
+	local afterCells = getCells(afterStats) or cells
+	local blueAfter = analyze(afterCells)
+	local rjLeft = afterStats.Eggs and afterStats.Eggs.RoyalJelly
+	print(string.format(
+		"[autobluehq] rolled (%d,%d): %s -> %s | blue %d/4 | RJ left %s",
+		cell.x, cell.y, cell.bee, cellBeeAt(afterStats, cell.x, cell.y), blueAfter, tostring(rjLeft)
+	))
+
+	if dataComplete then
+		state.failStreak = 0
+		state.lastConfirmedAt = now
+		status("replacement confirmed, continuing")
+	else
+		state.pendingSlot = { x = cell.x, y = cell.y, bee = cell.bee }
+		state.pendingStartedAt = now
+		status("waiting for server")
+	end
+end
+
+ensureDoneDir()
+print("[autobluehq] started for " .. USERNAME)
+pcall(function() Cache:Update() end)
+
+while true do
+	if env[TOKEN_KEY] ~= token then break end
+	local ok, result = pcall(tick)
+	if ok then
+		if result == "stop" then break end
+	else
+		local now = os.clock()
+		state.failStreak += 1
+		state.pauseUntil = now + 10
+		status("error: " .. tostring(result))
+	end
+	task.wait(POLL_WAIT)
 end
 
 if env[TOKEN_KEY] == token then
