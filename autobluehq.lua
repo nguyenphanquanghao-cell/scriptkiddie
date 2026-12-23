@@ -164,15 +164,22 @@ local function eligibleForBlueHq(cell, typeCounts)
 	if BLUE_BEES[bee] then return false end
 	local rarity = rarityOf(bee)
 	if rarity == "Event" or rarity == "Mythic" or rarity == nil then return false end
-	if rarity == "Legendary" and (typeCounts[bee] or 0) > 1 then return false end
+	if rarity == "Legendary" and (typeCounts[bee] or 0) <= 1 then return false end
 	return true
 end
 
 local function pickCell(cells, typeCounts)
+	local legendaryDuplicate = nil
 	for _, cell in ipairs(cells) do
-		if eligibleForBlueHq(cell, typeCounts) then return cell end
+		if eligibleForBlueHq(cell, typeCounts) then
+			if rarityOf(cell.bee) == "Legendary" then
+				legendaryDuplicate = legendaryDuplicate or cell
+			else
+				return cell
+			end
+		end
 	end
-	return nil
+	return legendaryDuplicate
 end
 
 local function blueGateOpen()
@@ -187,15 +194,33 @@ local function blueGateOpen()
 end
 
 local function getHivePos()
-	local ok, value = pcall(function()
+	local ok, pos = pcall(function()
 		local spawnPos = LocalPlayer:FindFirstChild("SpawnPos")
-		return spawnPos and spawnPos.Value or nil
+		local value = spawnPos and spawnPos.Value
+		local p = value
+		if typeof(p) == "CFrame" then
+			p = p.Position
+		elseif typeof(p) ~= "Vector3" then
+			local held = value and value.Position
+			p = typeof(held) == "Vector3" and held or nil
+		end
+		if p and p.Y > -1000 then return p end
+
+		local honeycomb = LocalPlayer:FindFirstChild("Honeycomb")
+		local hive = honeycomb and honeycomb.Value
+		local hiveSpawn = hive and hive:FindFirstChild("SpawnPos")
+		local hiveValue = hiveSpawn and hiveSpawn.Value
+		local hp = hiveValue
+		if typeof(hp) == "CFrame" then
+			hp = hp.Position
+		elseif typeof(hp) ~= "Vector3" then
+			local held = hiveValue and hiveValue.Position
+			hp = typeof(held) == "Vector3" and held or nil
+		end
+		if hp and hp.Y > -1000 then return hp end
+		return nil
 	end)
-	if not ok or value == nil then return nil end
-	if typeof(value) == "Vector3" then return value end
-	if typeof(value) == "CFrame" then return value.Position end
-	local okPos, pos = pcall(function() return value.Position end)
-	if okPos and typeof(pos) == "Vector3" then return pos end
+	if ok and typeof(pos) == "Vector3" then return pos end
 	return nil
 end
 
@@ -218,20 +243,43 @@ local function ensureNearHive()
 	return distance() <= 12
 end
 
+local lastSettingsAttempt = 0
+
+local function allJellyFiltersOff(settings)
+	if type(settings) ~= "table" then return false end
+	for _, key in ipairs(SETTING_KEYS) do
+		if settings[key] == true then return false end
+	end
+	return true
+end
+
 local function ensureJellyFiltersOff(stats)
 	local settings = stats and stats.Settings
-	if type(settings) ~= "table" then return true end
-	local changed = false
+	if type(settings) ~= "table" then return false end
+	if allJellyFiltersOff(settings) then return true end
+
+	local now = os.clock()
+	if now - lastSettingsAttempt < 1.0 then return false end
+	lastSettingsAttempt = now
+
 	for _, key in ipairs(SETTING_KEYS) do
 		if settings[key] == true then
-			local ok = pcall(function()
+			pcall(function()
 				Events.ClientCall("PlayerSettingsEvent", key, false)
 			end)
-			if ok then changed = true end
-			task.wait(1.0)
 		end
 	end
-	return not changed
+
+	task.wait(0.15)
+	local okUpdate, refreshed = pcall(function()
+		return Cache:Update("Settings")
+	end)
+	if not okUpdate or type(refreshed) ~= "table" then
+		pcall(function() Cache:Update() end)
+		local latest = readStats()
+		refreshed = latest and latest.Settings
+	end
+	return allJellyFiltersOff(refreshed)
 end
 
 local function rollCell(cell)
@@ -250,7 +298,7 @@ end
 
 local function hasRoyalJelly(stats)
 	local amount = stats and stats.Eggs and tonumber(stats.Eggs.RoyalJelly)
-	return amount == nil or amount > 0
+	return amount ~= nil and amount > 0
 end
 
 
@@ -297,6 +345,8 @@ end
 
 ensureDoneDir()
 
+local lastRJRefresh = 0
+
 while true do
 	if env[TOKEN_KEY] ~= token then break end
 	if hasDoneFileFor(USERNAME) then break end
@@ -329,6 +379,11 @@ while true do
 	end
 
 	if not hasRoyalJelly(stats) then
+		local now = os.clock()
+		if now - lastRJRefresh >= 5 then
+			lastRJRefresh = now
+			pcall(function() Cache:Update() end)
+		end
 		task.wait(1)
 		continue
 	end
