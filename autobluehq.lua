@@ -1,10 +1,8 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Workspace = game:GetService("Workspace")
 local LocalPlayer = Players.LocalPlayer
 local USERNAME = LocalPlayer.Name
 
-local DONE_DIR = "autobluehq"
 local TOKEN_KEY = "__autobluehq_token"
 local POLL_WAIT = 0.1
 
@@ -170,7 +168,6 @@ local function eligibleForBlueHq(cell)
 	if BLUE_BEES[bee] then return false end
 	local rarity = rarityOf(bee)
 	if rarity == "Event" or rarity == "Mythic" or rarity == nil then return false end
-	-- Rare/Epic/Common go first; non-blue Legendaries are eligible fallback cells.
 	return true
 end
 
@@ -190,17 +187,6 @@ local function pickCell(cells, slotCooldowns, now)
 		end
 	end
 	return legendaryFallback, anyOnCooldown
-end
-
-local function blueGateOpen()
-	local ok, open = pcall(function()
-		local gates = Workspace:FindFirstChild("Gates")
-		local gate = gates and gates:FindFirstChild("Blue HQ Gate")
-		local door = gate and gate:FindFirstChild("Door")
-		if door then return door.CanCollide == false end
-		return false
-	end)
-	return ok and open == true
 end
 
 local SettingsAlign = { startedAt = 0, lastSentAt = 0, gaveUp = false, RETRY_INTERVAL = 2, MAX_WAIT = 5 }
@@ -231,8 +217,6 @@ local function ensureJellyFiltersOff(stats)
 	if now - SettingsAlign.startedAt > SettingsAlign.MAX_WAIT then
 		SettingsAlign.gaveUp = true
 	end
-	-- Match loisehub: after MAX_WAIT without cache confirmation, proceed anyway
-	-- instead of blocking the whole script forever on stale settings.
 	if SettingsAlign.gaveUp then return true end
 	if SettingsAlign.lastSentAt > 0 and (now - SettingsAlign.lastSentAt) < SettingsAlign.RETRY_INTERVAL then
 		return false
@@ -264,7 +248,6 @@ local function ensureJellyFiltersOff(stats)
 	return false
 end
 
--- Same call/cache pattern as loisehub's placeJelly. No proximity check or teleport.
 local function placeJelly(cell)
 	if not Events then return false, "Events module missing", false end
 	local pcall_ok, amountLeft, success, newHoneycomb, discoveredBees, eggUses = pcall(function()
@@ -287,48 +270,6 @@ end
 local function hasRoyalJelly(stats)
 	local amount = stats and stats.Eggs and tonumber(stats.Eggs.RoyalJelly)
 	return amount ~= nil and amount > 0
-end
-
-local function ensureDoneDir()
-	if type(isfolder) == "function" then
-		local ok, exists = pcall(isfolder, DONE_DIR)
-		if ok and exists then return true end
-	end
-	if type(makefolder) == "function" then
-		local ok = pcall(makefolder, DONE_DIR)
-		if ok then return true end
-		if type(isfolder) == "function" then
-			local ok2, exists = pcall(isfolder, DONE_DIR)
-			return ok2 and exists == true
-		end
-	end
-	return false
-end
-
-local function hasDoneFileFor(username)
-	if type(listfiles) ~= "function" or type(isfolder) ~= "function" then return false end
-	local okFolder, exists = pcall(isfolder, DONE_DIR)
-	if not okFolder or not exists then return false end
-	local okList, files = pcall(listfiles, DONE_DIR)
-	if not okList or type(files) ~= "table" then return false end
-	local wanted = string.lower(username) .. ".txt"
-	for _, path in ipairs(files) do
-		local name = tostring(path):match("([^\\/]+)$") or tostring(path)
-		if string.lower(name) == wanted then
-			return true
-		end
-	end
-	return false
-end
-
-local function writeDoneFile(username)
-	if type(writefile) ~= "function" then return false end
-	ensureDoneDir()
-	local ok = pcall(writefile, DONE_DIR .. "/" .. username .. ".txt", "done")
-	if ok then return true end
-	-- Some executors expect backslash folder paths.
-	ok = pcall(writefile, DONE_DIR .. "\\" .. username .. ".txt", "done")
-	return ok
 end
 
 local function cellBeeAt(stats, x, y)
@@ -364,10 +305,6 @@ local lastRJRefresh = 0
 
 local function tick()
 	if env[TOKEN_KEY] ~= token then return "stop" end
-	if hasDoneFileFor(USERNAME) then
-		print("[autobluehq] done file already exists for " .. USERNAME .. "; remove it to rerun")
-		return "stop"
-	end
 	if not Events or not Cache then
 		status("Events or ClientStatCache module missing")
 		return
@@ -391,14 +328,11 @@ local function tick()
 	end
 
 	local blueCount = analyze(cells)
-	if blueCount >= 4 or blueGateOpen() then
-		local reason = blueGateOpen() and "Blue HQ gate is open" or (tostring(blueCount) .. "/4 distinct blue bee types")
-		status("done: " .. reason)
-		if writeDoneFile(USERNAME) or hasDoneFileFor(USERNAME) then return "stop" end
-		return
+	if blueCount >= 4 then
+		status(string.format("requirements met: %d/4 distinct blue bee types; nothing to do", blueCount))
+		return "stop"
 	end
 
-	-- After a roll with incomplete return data, verify the cell actually changed.
 	if state.pendingSlot then
 		local elapsed = now - state.pendingStartedAt
 		if elapsed < state.PENDING_INITIAL_WAIT then
@@ -490,7 +424,6 @@ local function tick()
 	end
 end
 
-ensureDoneDir()
 print("[autobluehq] started for " .. USERNAME)
 pcall(function() Cache:Update() end)
 
