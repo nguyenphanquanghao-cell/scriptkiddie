@@ -1,4 +1,4 @@
--- hakka haha build hive brrrrrr
+-- [[ hakka build hive lol ahahahahahahhaahahaaah ]]
 
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -88,6 +88,7 @@ local function plan(cells)
         end
     end
 
+    -- skips event bees haha lol
     local byType = {}
     for key, cell in pairs(cells) do
         if not isEventBee(cell.beeType) then
@@ -144,14 +145,15 @@ local function getRoyalJelly()
     if not stats or not stats.Eggs then return nil end
     return stats.Eggs.RoyalJelly or 0
 end
+-- loop idk
 local S = {
     enabled = false,
     status = "Idle",
     progress = "0 / " .. TOTAL_TARGET,
     running = true,
-    scanInterval = 0.28,
-    pendingWait = 0.5,
-    pendingMaxWait = 3.0,
+    scanInterval = 0.3,
+    pendingWait = 0.1,
+    pendingMaxWait = 1.5,
     failPause = 30,
     slotCooldown = 60,
     failThreshold = 3,
@@ -262,6 +264,7 @@ local function tickBuild()
     end
 end
 
+-- ui
 local C = {
     bg = Color3.fromRGB(15, 18, 26),
     panel = Color3.fromRGB(25, 30, 41),
