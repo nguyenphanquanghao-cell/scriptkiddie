@@ -7,6 +7,23 @@ local ClientStatCache = require(RS.ClientStatCache)
 
 local LocalPlayer = Players.LocalPlayer
 
+local HIVE_RADIUS = 45
+local function isAtHive()
+	local ok, at = pcall(function()
+		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		local spawnPos = LocalPlayer:FindFirstChild("SpawnPos")
+		local value = spawnPos and spawnPos.Value
+		if not root or value == nil then return false end
+		local hive = typeof(value) == "Vector3" and value
+			or (typeof(value) == "CFrame" and value.Position)
+			or value.Position
+		if typeof(hive) ~= "Vector3" then return false end
+		local dx, dz = root.Position.X - hive.X, root.Position.Z - hive.Z
+		return math.sqrt(dx * dx + dz * dz) <= HIVE_RADIUS
+	end)
+	return ok and at == true
+end
+
 local FEED_ITEM = "Treat"   -- item fed to bees
 local TREAT_VALUE = 10      -- bond per treat (Treat = 10)
 local MIN_LEVEL = 1         -- skip bees below this level
@@ -67,6 +84,11 @@ task.spawn(function()
 		local stock = treatsLeft()
 		if stock <= 0 then
 			task.wait(2)
+			continue
+		end
+
+		if not isAtHive() then
+			task.wait(0.5)
 			continue
 		end
 
