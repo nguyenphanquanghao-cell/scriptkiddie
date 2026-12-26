@@ -1,4 +1,8 @@
 local environment = getgenv()
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
 
 local function isHiveSlotPurchase(action, arguments)
     return action == "Purchase"
@@ -78,3 +82,118 @@ local function installHiveSlotFix()
 end
 
 installHiveSlotFix()
+
+local MOUNTAINTOP = Vector3.new(-19, 177, -160)
+local SHOP_RADIUS = 12
+local SLOT_PACKAGE = { Category = "HiveSlot", Type = "Hive Slot", Amount = 1 }
+
+local function getRoot()
+    return LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getShopTarget()
+    local ok, target = pcall(function()
+        local shop = Workspace:FindFirstChild("Shops") and Workspace.Shops:FindFirstChild("Mountaintop")
+        local items = shop and shop:FindFirstChild("Items")
+        local item = items and items:FindFirstChild("Hive Slot")
+        return item and item.Position or nil
+    end)
+    if ok and typeof(target) == "Vector3" then return target end
+    return MOUNTAINTOP
+end
+
+local function isAtMountainTopShop()
+    local ok, at = pcall(function()
+        local root = getRoot()
+        if not root then return false end
+        local target = getShopTarget()
+        local dx, dz = root.Position.X - target.X, root.Position.Z - target.Z
+        return math.sqrt(dx * dx + dz * dz) <= SHOP_RADIUS
+    end)
+    return ok and at == true
+end
+
+local function getHoney()
+    local ok, honey = pcall(function()
+        return LocalPlayer.CoreStats.Honey.Value
+    end)
+    if ok and type(honey) == "number" then return honey end
+    local cacheOk, stats = pcall(function()
+        local cache = require(ReplicatedStorage:WaitForChild("ClientStatCache", 10))
+        return cache:Get()
+    end)
+    if cacheOk and type(stats) == "table" then
+        return stats.Honey or (stats.CoreStats and stats.CoreStats.Honey)
+    end
+    return nil
+end
+
+local function getSlotCost()
+    local ok, cost = pcall(function()
+        local itemPackages = require(ReplicatedStorage:WaitForChild("ItemPackages", 10))
+        local stats = require(ReplicatedStorage:WaitForChild("ClientStatCache", 10)):Get()
+        local result = itemPackages.GetCost(SLOT_PACKAGE, stats)
+        if type(result) == "table" and result[1] then result = result[1] end
+        return result and result.Amount
+    end)
+    if ok and type(cost) == "number" then return cost end
+    return nil
+end
+
+local function firePurchase()
+    local events = ReplicatedStorage:FindFirstChild("Events")
+    local remote = events and events:FindFirstChild("ItemPackageEvent")
+    if not remote then return false end
+    local ok, result = pcall(function()
+        if remote:IsA("RemoteEvent") then
+            remote:FireServer("Purchase", SLOT_PACKAGE)
+            return true
+        end
+        return remote:InvokeServer("Purchase", SLOT_PACKAGE)
+    end)
+    return ok and result ~= false
+end
+
+local loopToken = {}
+environment.__hiveSlotAutoBuyToken = loopToken
+
+task.spawn(function()
+    local lastLog = 0
+    local function log(text)
+        local now = os.clock()
+        if now - lastLog >= 2 then
+            lastLog = now
+            print("[AutoBuyHiveSlot] " .. text)
+        end
+    end
+
+    while true do
+        if environment.__hiveSlotAutoBuyToken ~= loopToken then break end
+        if not isAtMountainTopShop() then
+            log("waiting: not at Mountain Top shop")
+            task.wait(0.5)
+            continue
+        end
+
+        local honey = getHoney()
+        local cost = getSlotCost()
+        if honey == nil or cost == nil then
+            log("waiting: cannot read honey/cost")
+            task.wait(1)
+            continue
+        end
+        if honey < cost then
+            log(string.format("waiting: honey %d < cost %d", honey, cost))
+            task.wait(1)
+            continue
+        end
+
+        local ok = firePurchase()
+        log(ok and string.format("bought attempt: honey %d, cost %d", honey, cost) or "purchase failed")
+        task.wait(0.6)
+        pcall(function()
+            require(ReplicatedStorage:WaitForChild("ClientStatCache", 10)):Update()
+        end)
+        task.wait(0.2)
+    end
+end)
