@@ -1,4 +1,4 @@
--- [[ hakka build hive lol ahahahahahahhaahahaaah ]]
+-- comp: 1 Hasty, 2 Ninja, 4 Music, 4 Baby, 9 Bubble, 11 Frosty, 5 Bucko uh yeah
 
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,6 +8,23 @@ local HttpService       = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then warn("[AutoBuildHive] no LocalPlayer"); return end
+
+local HIVE_RADIUS = 45
+local function isAtHive()
+    local ok, pos = pcall(function()
+        local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local spawnPos = LocalPlayer:FindFirstChild("SpawnPos")
+        local value = spawnPos and spawnPos.Value
+        if not root or value == nil then return false end
+        local hive = typeof(value) == "Vector3" and value
+            or (typeof(value) == "CFrame" and value.Position)
+            or (pcall(function() return value.Position end) and value.Position)
+        if typeof(hive) ~= "Vector3" then return false end
+        local dx, dz = root.Position.X - hive.X, root.Position.Z - hive.Z
+        return math.sqrt(dx * dx + dz * dz) <= HIVE_RADIUS
+    end)
+    return ok and pos == true
+end
 
 if _G.__AUTO_BUILD_HIVE_CLEANUP then pcall(_G.__AUTO_BUILD_HIVE_CLEANUP) end
 local INSTANCE_ID = HttpService:GenerateGUID(false)
@@ -88,7 +105,6 @@ local function plan(cells)
         end
     end
 
-    -- skips event bees haha lol
     local byType = {}
     for key, cell in pairs(cells) do
         if not isEventBee(cell.beeType) then
@@ -145,22 +161,18 @@ local function getRoyalJelly()
     if not stats or not stats.Eggs then return nil end
     return stats.Eggs.RoyalJelly or 0
 end
--- loop idk
+
 local S = {
     enabled = false,
     status = "Idle",
     progress = "0 / " .. TOTAL_TARGET,
     running = true,
-    scanInterval = 0.3,
-    pendingWait = 0.1,
-    pendingMaxWait = 1.5,
+    scanInterval = 0.35,
     failPause = 30,
     slotCooldown = 60,
     failThreshold = 3,
 
     lastAttemptAt = 0,
-    pendingSlot = nil,
-    pendingStartedAt = 0,
     failStreak = 0,
     pauseUntil = 0,
     slotCooldowns = {},
@@ -171,35 +183,14 @@ local function tickBuild()
     if not Cache then S.status = "Cache unavailable"; return end
     if _G.__AUTO_BUILD_HIVE_INSTANCE ~= INSTANCE_ID then return end
 
-    local now = os.clock()
-    if now < S.pauseUntil then
-        S.status = string.format("Paused (%.0fs)", S.pauseUntil - now)
+    if not isAtHive() then
+        S.status = "Waiting: not at hive"
         return
     end
 
-    if S.pendingSlot then
-        local elapsed = now - S.pendingStartedAt
-        if elapsed < S.pendingWait then S.status = "Verifying replacement"; return end
-        local fresh = scanHive()
-        if not fresh then return end
-        local key = S.pendingSlot.x .. "," .. S.pendingSlot.y
-        local newCell = fresh[key]
-        local changed = newCell and newCell.beeType ~= S.pendingSlot.beeType
-        if changed then
-            S.failStreak = 0
-            S.pendingSlot = nil
-        elseif elapsed >= S.pendingMaxWait then
-            S.failStreak = S.failStreak + 1
-            S.slotCooldowns[key] = now + S.slotCooldown
-            S.pendingSlot = nil
-            if S.failStreak >= S.failThreshold then
-                S.pauseUntil = now + S.failPause
-                S.failStreak = 0
-                S.status = "Paused: no hive change detected"
-            else
-                S.status = "Timeout; slot cooled down"
-            end
-        end
+    local now = os.clock()
+    if now < S.pauseUntil then
+        S.status = string.format("Paused (%.0fs)", S.pauseUntil - now)
         return
     end
 
@@ -243,7 +234,12 @@ local function tickBuild()
 
     S.status = string.format("Rolling (%d,%d)", pick.cell.x, pick.cell.y)
     local ok, msg, dataComplete = placeJelly(pick.cell, "RoyalJelly")
+    S.lastAttemptAt = os.clock()
     if not ok then
+        if msg == "remote rejected" then
+            S.status = "Rate limited; retrying"
+            return
+        end
         S.failStreak = S.failStreak + 1
         S.slotCooldowns[pick.key] = now + S.slotCooldown
         S.status = "Remote failed: " .. tostring(msg)
@@ -254,17 +250,10 @@ local function tickBuild()
         return
     end
 
-    if dataComplete then
-        S.failStreak = 0
-        S.status = "Rolling: confirmed"
-    else
-        S.pendingSlot = pick.cell
-        S.pendingStartedAt = now
-        S.status = "Waiting for server"
-    end
+    S.failStreak = 0
+    S.status = "Rolling: confirmed"
 end
 
--- ui
 local C = {
     bg = Color3.fromRGB(15, 18, 26),
     panel = Color3.fromRGB(25, 30, 41),
@@ -364,12 +353,10 @@ toggleBtn.MouseButton1Click:Connect(function()
         S.failStreak = 0
     else
         S.status = "Stopped"
-        S.pendingSlot = nil
     end
     refreshToggle()
 end)
 
--- Drag window
 local dragging, dragStart, dragStartPos = false, nil, nil
 titleBar.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
