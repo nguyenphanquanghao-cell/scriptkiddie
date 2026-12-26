@@ -30,6 +30,23 @@ local Events = requireModule("Events")
 local Cache = requireModule("ClientStatCache")
 local BeeTypes = requireModule("BeeTypes")
 
+local HIVE_RADIUS = 45
+local function isAtHive()
+	local ok, at = pcall(function()
+		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		local spawnPos = LocalPlayer:FindFirstChild("SpawnPos")
+		local value = spawnPos and spawnPos.Value
+		if not root or value == nil then return false end
+		local hive = typeof(value) == "Vector3" and value
+			or (typeof(value) == "CFrame" and value.Position)
+			or value.Position
+		if typeof(hive) ~= "Vector3" then return false end
+		local dx, dz = root.Position.X - hive.X, root.Position.Z - hive.Z
+		return math.sqrt(dx * dx + dz * dz) <= HIVE_RADIUS
+	end)
+	return ok and at == true
+end
+
 local BLUE_BEES = {
 	Digital = true, Windy = true, Bear = true, Tabby = true, Vicious = true, Cobalt = true, Basic = true,
 	Cool = true, Fuzzy = true, Music = true, Rage = true, Commander = true, Frosty = true, Bubble = true,
@@ -293,7 +310,7 @@ local state = {
 	failStreak = 0,
 	pauseUntil = 0,
 	slotCooldowns = {},
-	SCAN_INTERVAL = 0.28,
+	SCAN_INTERVAL = 0.35,
 	PENDING_INITIAL_WAIT = 0.5,
 	PENDING_MAX_WAIT = 3.0,
 	FAIL_THRESHOLD = 3,
@@ -391,8 +408,13 @@ local function tick()
 
 	status(string.format("rolling (%d,%d) %s", cell.x, cell.y, cell.bee))
 	local ok, msg, dataComplete = placeJelly(cell)
+	state.lastAttemptAt = os.clock()
 	state.lastFireAt = now
 	if not ok then
+		if msg == "remote rejected" then
+			status("rate limited; retrying")
+			return
+		end
 		state.failStreak += 1
 		state.slotCooldowns[cell.key] = now + state.SLOT_COOLDOWN
 		status(string.format("roll failed at (%d,%d) %s: %s", cell.x, cell.y, cell.bee, tostring(msg)))
@@ -429,6 +451,11 @@ pcall(function() Cache:Update() end)
 
 while true do
 	if env[TOKEN_KEY] ~= token then break end
+	if not isAtHive() then
+		status("waiting: not at hive")
+		task.wait(POLL_WAIT)
+		continue
+	end
 	local ok, result = pcall(tick)
 	if ok then
 		if result == "stop" then break end
