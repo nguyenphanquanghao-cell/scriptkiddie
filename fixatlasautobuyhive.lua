@@ -83,9 +83,6 @@ end
 
 installHiveSlotFix()
 
---=====================================================================
--- ANT FIELD GUARD: stop another script's tween pulling you out
---=====================================================================
 local function inAntField(position)
     local toys = Workspace:FindFirstChild("Toys")
     local toy = toys and toys:FindFirstChild("Ant Challenge")
@@ -112,18 +109,14 @@ if not environment.__antFieldGuard then
         originalNewindex = hookmetamethod(game, "__newindex", newcclosure(function(self, key, value)
             if key == "Parent" and fromExecutor() then
                 local ok, blocked = pcall(pullsOutOfAntField, self, value)
-                -- Raising here aborts the other script's whole trip, before it noclips.
-                if ok and blocked then error("return", 0) end
+                if ok and blocked then return end
             end
             return originalNewindex(self, key, value)
         end))
     end)
 end
 
---=====================================================================
--- AUTO BUY HIVE SLOT (at Mountain Top shop, while honey lasts)
---=====================================================================
-local MOUNTAINTOP = Vector3.new(-19, 177, -160) -- atlas locations.Mountaintop (fallback)
+local MOUNTAINTOP = Vector3.new(-19, 177, -160)
 local SHOP_RADIUS = 12
 local SLOT_PACKAGE = { Category = "HiveSlot", Type = "Hive Slot", Amount = 1 }
 
@@ -131,7 +124,6 @@ local function getRoot()
     return LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 end
 
--- The Hive Slot item sits above the Mountain Top shop; check flat XZ distance to it.
 local function getShopTarget()
     local ok, target = pcall(function()
         local shop = Workspace:FindFirstChild("Shops") and Workspace.Shops:FindFirstChild("Mountaintop")
